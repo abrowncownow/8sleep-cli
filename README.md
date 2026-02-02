@@ -1,17 +1,24 @@
-# 8sleep (unofficial)
+# 8sleep-cli (unofficial)
 
-A small TypeScript CLI for Eight Sleep data (read-only for now).
+A small TypeScript CLI for Eight Sleep data (**read-only for now**).
 
-## Install / run (dev)
+Repo: https://github.com/abrowncownow/8sleep-cli
+
+## Quickstart
 ```bash
-cd /home/dankturtle/projects/8sleep
+git clone https://github.com/abrowncownow/8sleep-cli.git
+cd 8sleep-cli
 npm install
+
+# interactive menu (recommended)
+npm run menu
+
+# or direct CLI (dev)
 npm run dev -- status
 npm run dev -- temp
-```
+npm run dev -- sleep-day
 
-## Build
-```bash
+# build + run
 npm run build
 node dist/cli.js status
 ```
@@ -32,6 +39,9 @@ Automated (non-interactive):
 - `8sleep login --email you@example.com --password '...'`
 - `8sleep status`
 - `8sleep temp`
+- `8sleep sleep-day [YYYY-MM-DD]` (default: yesterday / “last night”)
+- `8sleep sleep-range <from YYYY-MM-DD> <to YYYY-MM-DD>`
+- `8sleep device info|online|peripherals`
 - `8sleep logout`
 
 Interactive menu:
