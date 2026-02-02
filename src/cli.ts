@@ -9,7 +9,14 @@ import Table from 'cli-table3';
 
 import { getBearerToken } from './lib/auth.js';
 import { clearToken } from './lib/tokenCache.js';
-import { usersMe, temperature, trends as trendsApi } from './lib/api.js';
+import {
+  usersMe,
+  temperature,
+  trends as trendsApi,
+  deviceInfo,
+  deviceOnline,
+  devicePeripherals
+} from './lib/api.js';
 import { loadDotEnv, writeDotEnv } from './lib/env.js';
 
 loadDotEnv();
@@ -121,6 +128,23 @@ program
     await getBearerToken({ email: opts.email, password: opts.password });
     await runSleepRange(from, to);
   });
+
+
+
+
+
+
+
+program
+  .command('device')
+  .description('Device info (read-only)')
+  .argument('<kind>', 'info|online|peripherals')
+  .action(async (kind: 'info' | 'online' | 'peripherals') => {
+    header();
+    await getBearerToken();
+    await runDevice(kind);
+  });
+
 
 async function runStatus() {
   const spin = ora('Fetching status…').start();
@@ -307,6 +331,51 @@ async function runSleepRange(from: string, to: string) {
   }
 }
 
+
+
+
+
+
+
+async function runDevice(kind: 'info' | 'online' | 'peripherals') {
+  const label = kind === 'info' ? 'Device info' : kind === 'online' ? 'Device online' : 'Device peripherals';
+  const spin = ora(`Fetching ${label}…`).start();
+  try {
+    const t = await getBearerToken();
+    const me = await usersMe(t.access_token);
+    if (!me.ok) {
+      spin.fail(`${label} failed`);
+      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+    const dev = me.data.user?.currentDevice?.id;
+    if (!dev) {
+      spin.fail(`${label} failed`);
+      err('Could not resolve device id.');
+      process.exitCode = 1;
+      return;
+    }
+
+    const res = kind === 'info' ? await deviceInfo(t.access_token, dev) : kind === 'online' ? await deviceOnline(t.access_token, dev) : await devicePeripherals(t.access_token, dev);
+
+    if (!res.ok) {
+      spin.fail(`${label} failed`);
+      err(`${kind} failed: HTTP ${res.error.status} ${res.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    spin.succeed(label);
+    console.log(chalk.dim(JSON.stringify(res.data, null, 2)));
+  } catch (e) {
+    spin.fail(`${label} failed`);
+    err(String(e));
+    process.exitCode = 1;
+  }
+}
+
+
 async function ensureCredentialsOrPromptAndSaveEnv(): Promise<void> {
   // "Has credentials" means: getBearerToken can succeed.
   // If it fails due to missing creds, prompt and write .env.
@@ -364,6 +433,7 @@ program
             { name: 'Temperature (read-only)', value: 'temp' },
             { name: 'Sleep day (pick date)', value: 'sleepday' },
             { name: 'Sleep range (pick from/to)', value: 'sleeprange' },
+            { name: 'Device (info/online/peripherals)', value: 'device' },
             { name: hasEnvCreds ? 'Update credentials (writes .env)' : 'Set credentials (writes .env)', value: 'login' },
             { name: 'Logout (clear cached token)', value: 'logout' },
             { name: 'Exit', value: 'exit' }
@@ -473,6 +543,23 @@ program
           { type: 'input', name: 'to', message: 'To (YYYY-MM-DD)', default: new Date().toISOString().slice(0, 10) }
         ]);
         await runSleepRange(q.from, q.to);
+        continue;
+      }
+
+      if (ans.action === 'device') {
+        const q = await inquirer.prompt<{ kind: 'info' | 'online' }>([
+          {
+            type: 'list',
+            name: 'kind',
+            message: 'Which device endpoint?',
+            choices: [
+              { name: 'Info', value: 'info' },
+              { name: 'Online', value: 'online' },
+              { name: 'Peripherals', value: 'peripherals' }
+            ]
+          }
+        ]);
+        await runDevice(q.kind);
         continue;
       }
     }

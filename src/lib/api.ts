@@ -22,6 +22,19 @@ export type TrendsResponse = {
   days?: Array<Record<string, unknown>>;
 };
 
+export type Alarm = {
+  id?: string;
+  enabled?: boolean;
+  time?: string;
+  daysOfWeek?: number[];
+  vibration?: boolean;
+  sound?: string | null;
+};
+
+export type AlarmsListResponse = {
+  alarms?: Alarm[];
+};
+
 export async function usersMe(bearer: string) {
   return httpJson<UsersMe>({ method: 'GET', url: `${BASE_URL}/users/me`, bearer });
 }
@@ -58,4 +71,16 @@ export async function trends(
     url: `${BASE_URL}/users/${userId}/trends?${qs.toString()}`,
     bearer
   });
+}
+
+export async function deviceInfo(bearer: string, deviceId: string) {
+  return httpJson<Record<string, unknown>>({ method: 'GET', url: `${BASE_URL}/devices/${deviceId}`, bearer });
+}
+
+export async function deviceOnline(bearer: string, deviceId: string) {
+  return httpJson<Record<string, unknown>>({ method: 'GET', url: `${BASE_URL}/devices/${deviceId}/online`, bearer });
+}
+
+export async function devicePeripherals(bearer: string, deviceId: string) {
+  return httpJson<Record<string, unknown>>({ method: 'GET', url: `${BASE_URL}/devices/${deviceId}/peripherals`, bearer });
 }
