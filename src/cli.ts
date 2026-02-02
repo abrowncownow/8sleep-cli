@@ -5,10 +5,11 @@ import inquirer from 'inquirer';
 import ora from 'ora';
 import figlet from 'figlet';
 import gradient from 'gradient-string';
+import Table from 'cli-table3';
 
 import { getBearerToken } from './lib/auth.js';
 import { clearToken } from './lib/tokenCache.js';
-import { usersMe, temperature, presence as presenceApi, trends as trendsApi } from './lib/api.js';
+import { usersMe, temperature, trends as trendsApi } from './lib/api.js';
 import { loadDotEnv, writeDotEnv } from './lib/env.js';
 
 loadDotEnv();
@@ -85,17 +86,6 @@ program
     // ignore creds for now; token cache is shared. status/temp use the cached token.
     await getBearerToken({ email: opts.email, password: opts.password });
     await runTemp();
-  });
-
-program
-  .command('presence')
-  .description('Check if user is in bed (read-only)')
-  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
-  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
-  .action(async (opts: { email?: string; password?: string }) => {
-    header();
-    await getBearerToken({ email: opts.email, password: opts.password });
-    await runPresence();
   });
 
 function isoDate(d: Date) {
@@ -190,46 +180,6 @@ async function runTemp() {
   }
 }
 
-async function runPresence() {
-  const spin = ora('Checking presence…').start();
-  try {
-    const t = await getBearerToken();
-    const me = await usersMe(t.access_token);
-    if (!me.ok) {
-      spin.fail('Presence failed');
-      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
-      process.exitCode = 1;
-      return;
-    }
-    const uid = me.data.user?.userId ?? t.userId;
-    if (!uid) {
-      spin.fail('Presence failed');
-      err('Could not resolve userId.');
-      process.exitCode = 1;
-      return;
-    }
-    const res = await presenceApi(t.access_token, uid);
-    if (!res.ok) {
-      // Endpoint may be unavailable for some accounts/regions; treat 404 as "not supported".
-      if (res.error.status === 404) {
-        spin.warn('Presence');
-        warn('Presence endpoint not available (404).');
-        return;
-      }
-      spin.fail('Presence failed');
-      err(`presence failed: HTTP ${res.error.status} ${res.error.bodySnippet}`);
-      process.exitCode = 1;
-      return;
-    }
-    spin.succeed('Presence');
-    const present = (res.data as any).presence;
-    ok(`In bed: ${present === true ? 'yes' : present === false ? 'no' : '(unknown)'}`);
-  } catch (e) {
-    spin.fail('Presence failed');
-    err(String(e));
-    process.exitCode = 1;
-  }
-}
 
 async function runSleepDay(date: string) {
   const spin = ora(`Fetching sleep day ${date}…`).start();
@@ -266,17 +216,44 @@ async function runSleepDay(date: string) {
     }
 
     spin.succeed('Sleep day');
-    // Common fields (best-effort)
-    const score = day['score'];
-    const sleepDurationSeconds = day['sleepDurationSeconds'];
-    const heartRate = day['heartRate'];
-    const respiratoryRate = day['respiratoryRate'];
 
-    ok(`Date: ${day['day'] ?? date}`);
-    if (score !== undefined) ok(`Score: ${score}`);
-    if (sleepDurationSeconds !== undefined) ok(`Sleep duration (h): ${Math.round((Number(sleepDurationSeconds) / 3600) * 100) / 100}`);
-    if (heartRate !== undefined) ok(`Heart rate: ${heartRate}`);
-    if (respiratoryRate !== undefined) ok(`Respiratory rate: ${respiratoryRate}`);
+    const d: any = day;
+
+    const table = new Table({
+      head: [chalk.cyan('Metric'), chalk.cyan('Value')],
+      style: { head: [], border: [] }
+    });
+
+    const hours = (sec: any) => {
+      const n = Number(sec);
+      if (!Number.isFinite(n)) return undefined;
+      return Math.round((n / 3600) * 100) / 100;
+    };
+
+    table.push(
+      ['Date', String(d.day ?? date)],
+      ['Score', d.score ?? '(n/a)'],
+      ['Sleep duration (h)', hours(d.sleepDurationSeconds) ?? '(n/a)'],
+      ['TNT', d.tnt ?? '(n/a)'],
+      ['Heart rate', d.heartRate ?? '(n/a)'],
+      ['Respiratory rate', d.respiratoryRate ?? '(n/a)'],
+      ['Latency asleep (min)', d.latencyAsleepSeconds != null ? Math.round(Number(d.latencyAsleepSeconds) / 60) : '(n/a)'],
+      ['Latency out of bed (min)', d.latencyOutSeconds != null ? Math.round(Number(d.latencyOutSeconds) / 60) : '(n/a)']
+    );
+
+    console.log(table.toString());
+
+    // Stages (best-effort)
+    if (Array.isArray(d.stages) && d.stages.length) {
+      const stageTable = new Table({
+        head: [chalk.magenta('Stage'), chalk.magenta('Hours')],
+        style: { head: [], border: [] }
+      });
+      for (const st of d.stages) {
+        stageTable.push([String(st?.stage ?? '?'), hours(st?.duration) ?? '(n/a)']);
+      }
+      console.log(stageTable.toString());
+    }
   } catch (e) {
     spin.fail('Sleep day failed');
     err(String(e));
@@ -385,7 +362,6 @@ program
           choices: [
             { name: 'Status (users/me)', value: 'status' },
             { name: 'Temperature (read-only)', value: 'temp' },
-            { name: 'Presence (in bed?) [experimental]', value: 'presence' },
             { name: 'Sleep day (pick date)', value: 'sleepday' },
             { name: 'Sleep range (pick from/to)', value: 'sleeprange' },
             { name: hasEnvCreds ? 'Update credentials (writes .env)' : 'Set credentials (writes .env)', value: 'login' },
@@ -431,11 +407,6 @@ program
 
       if (ans.action === 'temp') {
         await runTemp();
-        continue;
-      }
-
-      if (ans.action === 'presence') {
-        await runPresence();
         continue;
       }
 
