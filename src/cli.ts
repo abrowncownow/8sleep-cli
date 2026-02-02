@@ -8,7 +8,7 @@ import gradient from 'gradient-string';
 
 import { getBearerToken } from './lib/auth.js';
 import { clearToken } from './lib/tokenCache.js';
-import { usersMe, temperature } from './lib/api.js';
+import { usersMe, temperature, presence as presenceApi, trends as trendsApi } from './lib/api.js';
 import { loadDotEnv, writeDotEnv } from './lib/env.js';
 
 loadDotEnv();
@@ -82,27 +82,45 @@ program
   .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
   .action(async (opts: { email?: string; password?: string }) => {
     header();
-    const t = await getBearerToken({ email: opts.email, password: opts.password });
-    const me = await usersMe(t.access_token);
-    if (!me.ok) {
-      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
-      process.exitCode = 1;
-      return;
-    }
-    const uid = me.data.user?.userId ?? t.userId;
-    if (!uid) {
-      err('Could not resolve userId.');
-      process.exitCode = 1;
-      return;
-    }
-    const temp = await temperature(t.access_token, uid);
-    if (!temp.ok) {
-      err(`temperature failed: HTTP ${temp.error.status} ${temp.error.bodySnippet}`);
-      process.exitCode = 1;
-      return;
-    }
-    ok(`Temp level: ${temp.data.currentLevel ?? '(unknown)'}`);
-    ok(`Temp state: ${(temp.data.currentState?.type ?? '(unknown)')}`);
+    // ignore creds for now; token cache is shared. status/temp use the cached token.
+    await getBearerToken({ email: opts.email, password: opts.password });
+    await runTemp();
+  });
+
+program
+  .command('presence')
+  .description('Check if user is in bed (read-only)')
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (opts: { email?: string; password?: string }) => {
+    header();
+    await getBearerToken({ email: opts.email, password: opts.password });
+    await runPresence();
+  });
+
+program
+  .command('sleep-day')
+  .description('Fetch sleep summary for a date (YYYY-MM-DD)')
+  .argument('<date>', 'Date in YYYY-MM-DD')
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (date: string, opts: { email?: string; password?: string }) => {
+    header();
+    await getBearerToken({ email: opts.email, password: opts.password });
+    await runSleepDay(date);
+  });
+
+program
+  .command('sleep-range')
+  .description('Fetch sleep summary for a date range (YYYY-MM-DD YYYY-MM-DD)')
+  .argument('<from>', 'From date (YYYY-MM-DD)')
+  .argument('<to>', 'To date (YYYY-MM-DD)')
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (from: string, to: string, opts: { email?: string; password?: string }) => {
+    header();
+    await getBearerToken({ email: opts.email, password: opts.password });
+    await runSleepRange(from, to);
   });
 
 async function runStatus() {
@@ -163,6 +181,146 @@ async function runTemp() {
   }
 }
 
+async function runPresence() {
+  const spin = ora('Checking presence…').start();
+  try {
+    const t = await getBearerToken();
+    const me = await usersMe(t.access_token);
+    if (!me.ok) {
+      spin.fail('Presence failed');
+      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+    const uid = me.data.user?.userId ?? t.userId;
+    if (!uid) {
+      spin.fail('Presence failed');
+      err('Could not resolve userId.');
+      process.exitCode = 1;
+      return;
+    }
+    const res = await presenceApi(t.access_token, uid);
+    if (!res.ok) {
+      // Endpoint may be unavailable for some accounts/regions; treat 404 as "not supported".
+      if (res.error.status === 404) {
+        spin.warn('Presence');
+        warn('Presence endpoint not available (404).');
+        return;
+      }
+      spin.fail('Presence failed');
+      err(`presence failed: HTTP ${res.error.status} ${res.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+    spin.succeed('Presence');
+    const present = (res.data as any).presence;
+    ok(`In bed: ${present === true ? 'yes' : present === false ? 'no' : '(unknown)'}`);
+  } catch (e) {
+    spin.fail('Presence failed');
+    err(String(e));
+    process.exitCode = 1;
+  }
+}
+
+async function runSleepDay(date: string) {
+  const spin = ora(`Fetching sleep day ${date}…`).start();
+  try {
+    const t = await getBearerToken();
+    const me = await usersMe(t.access_token);
+    if (!me.ok) {
+      spin.fail('Sleep day failed');
+      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+    const uid = me.data.user?.userId ?? t.userId;
+    if (!uid) {
+      spin.fail('Sleep day failed');
+      err('Could not resolve userId.');
+      process.exitCode = 1;
+      return;
+    }
+
+    const tr = await trendsApi(t.access_token, uid, { from: date, to: date });
+    if (!tr.ok) {
+      spin.fail('Sleep day failed');
+      err(`trends failed: HTTP ${tr.error.status} ${tr.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    const day = (tr.data.days ?? [])[0];
+    if (!day) {
+      spin.succeed('Sleep day');
+      warn(`No sleep data for ${date}`);
+      return;
+    }
+
+    spin.succeed('Sleep day');
+    // Common fields (best-effort)
+    const score = day['score'];
+    const sleepDurationSeconds = day['sleepDurationSeconds'];
+    const heartRate = day['heartRate'];
+    const respiratoryRate = day['respiratoryRate'];
+
+    ok(`Date: ${day['day'] ?? date}`);
+    if (score !== undefined) ok(`Score: ${score}`);
+    if (sleepDurationSeconds !== undefined) ok(`Sleep duration (h): ${Math.round((Number(sleepDurationSeconds) / 3600) * 100) / 100}`);
+    if (heartRate !== undefined) ok(`Heart rate: ${heartRate}`);
+    if (respiratoryRate !== undefined) ok(`Respiratory rate: ${respiratoryRate}`);
+  } catch (e) {
+    spin.fail('Sleep day failed');
+    err(String(e));
+    process.exitCode = 1;
+  }
+}
+
+async function runSleepRange(from: string, to: string) {
+  const spin = ora(`Fetching sleep range ${from} → ${to}…`).start();
+  try {
+    const t = await getBearerToken();
+    const me = await usersMe(t.access_token);
+    if (!me.ok) {
+      spin.fail('Sleep range failed');
+      err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+    const uid = me.data.user?.userId ?? t.userId;
+    if (!uid) {
+      spin.fail('Sleep range failed');
+      err('Could not resolve userId.');
+      process.exitCode = 1;
+      return;
+    }
+
+    const tr = await trendsApi(t.access_token, uid, { from, to, tz: 'local' });
+    if (!tr.ok) {
+      spin.fail('Sleep range failed');
+      err(`trends failed: HTTP ${tr.error.status} ${tr.error.bodySnippet}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    const days = tr.data.days ?? [];
+    spin.succeed('Sleep range');
+    ok(`Days returned: ${days.length}`);
+
+    // Best-effort stats
+    const scores = days
+      .map((d: any) => d?.score)
+      .filter((x: any) => typeof x === 'number') as number[];
+    if (scores.length) {
+      const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+      ok(`Avg score: ${Math.round(avg * 10) / 10}`);
+    }
+  } catch (e) {
+    spin.fail('Sleep range failed');
+    err(String(e));
+    process.exitCode = 1;
+  }
+}
+
 async function ensureCredentialsOrPromptAndSaveEnv(): Promise<void> {
   // "Has credentials" means: getBearerToken can succeed.
   // If it fails due to missing creds, prompt and write .env.
@@ -209,6 +367,7 @@ program
 
     // Then: menu loop
     while (true) {
+      const hasEnvCreds = Boolean(process.env.EIGHT_SLEEP_EMAIL && process.env.EIGHT_SLEEP_PASSWORD);
       const ans = await inquirer.prompt<{ action: string }>([
         {
           type: 'list',
@@ -217,7 +376,10 @@ program
           choices: [
             { name: 'Status (users/me)', value: 'status' },
             { name: 'Temperature (read-only)', value: 'temp' },
-            { name: 'Login (cache token)', value: 'login' },
+            { name: 'Presence (in bed?) [experimental]', value: 'presence' },
+            { name: 'Sleep day (pick date)', value: 'sleepday' },
+            { name: 'Sleep range (pick from/to)', value: 'sleeprange' },
+            { name: hasEnvCreds ? 'Update credentials (writes .env)' : 'Set credentials (writes .env)', value: 'login' },
             { name: 'Logout (clear cached token)', value: 'logout' },
             { name: 'Exit', value: 'exit' }
           ]
@@ -260,6 +422,28 @@ program
 
       if (ans.action === 'temp') {
         await runTemp();
+        continue;
+      }
+
+      if (ans.action === 'presence') {
+        await runPresence();
+        continue;
+      }
+
+      if (ans.action === 'sleepday') {
+        const q = await inquirer.prompt<{ date: string }>([
+          { type: 'input', name: 'date', message: 'Date (YYYY-MM-DD)', default: new Date().toISOString().slice(0, 10) }
+        ]);
+        await runSleepDay(q.date);
+        continue;
+      }
+
+      if (ans.action === 'sleeprange') {
+        const q = await inquirer.prompt<{ from: string; to: string }>([
+          { type: 'input', name: 'from', message: 'From (YYYY-MM-DD)', default: new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10) },
+          { type: 'input', name: 'to', message: 'To (YYYY-MM-DD)', default: new Date().toISOString().slice(0, 10) }
+        ]);
+        await runSleepRange(q.from, q.to);
         continue;
       }
     }
