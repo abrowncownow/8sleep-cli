@@ -17,17 +17,27 @@ node dist/cli.js status
 ```
 
 ## Auth
-Reads your Eight Sleep credentials from:
-- `~/.config/eightctl/config.yaml` (email/password)
+Credential precedence:
+1) CLI flags: `--email` / `--password`
+2) Environment: `EIGHT_SLEEP_EMAIL` / `EIGHT_SLEEP_PASSWORD` (or `EIGHTCTL_EMAIL` / `EIGHTCTL_PASSWORD`)
+3) Fallback: `~/.config/eightctl/config.yaml` (email/password)
+
+You can store credentials in a local `.env` file (recommended for convenience; **never commit it**).
 
 Caches bearer token to:
 - `~/.config/8sleep/token.json`
 
 ## Commands
-- `8sleep login`
+Automated (non-interactive):
+- `8sleep login --email you@example.com --password '...'`
 - `8sleep status`
 - `8sleep temp`
 - `8sleep logout`
+
+Interactive menu:
+- `8sleep interactive` (alias: `8sleep menu`)
+
+Diagnostics:
 - `8sleep doctor --interactive`
 
 ## Notes

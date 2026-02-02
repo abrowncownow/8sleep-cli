@@ -1,7 +1,7 @@
 import { AUTH_URL, APP_CLIENT_ID, APP_CLIENT_SECRET } from './constants.js';
-import { readEightctlConfig } from './config.js';
 import { loadToken, saveToken, type TokenCache } from './tokenCache.js';
 import { httpJson } from './http.js';
+import { resolveCredentials } from './credentials.js';
 
 type TokenResponse = {
   access_token: string;
@@ -9,22 +9,19 @@ type TokenResponse = {
   userId?: string;
 };
 
-export async function getBearerToken(): Promise<TokenCache> {
+export async function getBearerToken(opts?: { email?: string; password?: string }): Promise<TokenCache> {
   const cached = await loadToken();
   if (cached) return cached;
 
-  const cfg = await readEightctlConfig();
-  if (!cfg.email || !cfg.password) {
-    throw new Error('Missing email/password in ~/.config/eightctl/config.yaml');
-  }
+  const creds = await resolveCredentials({ email: opts?.email, password: opts?.password });
 
   const res = await httpJson<TokenResponse>({
     method: 'POST',
     url: AUTH_URL,
     form: {
       grant_type: 'password',
-      username: cfg.email,
-      password: cfg.password,
+      username: creds.email,
+      password: creds.password,
       client_id: APP_CLIENT_ID,
       client_secret: APP_CLIENT_SECRET
     }

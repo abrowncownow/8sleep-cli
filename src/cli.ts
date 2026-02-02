@@ -6,6 +6,9 @@ import inquirer from 'inquirer';
 import { getBearerToken } from './lib/auth.js';
 import { clearToken } from './lib/tokenCache.js';
 import { usersMe, temperature } from './lib/api.js';
+import { loadDotEnv } from './lib/env.js';
+
+loadDotEnv();
 
 function header() {
   console.log(chalk.cyan.bold('8sleep') + chalk.dim(' — unofficial Eight Sleep CLI'));
@@ -29,9 +32,11 @@ program.name('8sleep').description('Unofficial Eight Sleep CLI (read-only)').ver
 program
   .command('login')
   .description('Fetch and cache a bearer token (read-only)')
-  .action(async () => {
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (opts: { email?: string; password?: string }) => {
     header();
-    const t = await getBearerToken();
+    const t = await getBearerToken({ email: opts.email, password: opts.password });
     ok(`Authenticated. Token cached. Expires in ~${Math.round((t.expires_at - Date.now() / 1000) / 60)} min.`);
     if (t.userId) ok(`UserID: ${t.userId}`);
   });
@@ -48,9 +53,11 @@ program
 program
   .command('status')
   .description('Show basic account/device status')
-  .action(async () => {
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (opts: { email?: string; password?: string }) => {
     header();
-    const t = await getBearerToken();
+    const t = await getBearerToken({ email: opts.email, password: opts.password });
     const me = await usersMe(t.access_token);
     if (!me.ok) {
       err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
@@ -66,9 +73,11 @@ program
 program
   .command('temp')
   .description('Show current temperature level/state (read-only)')
-  .action(async () => {
+  .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
+  .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
+  .action(async (opts: { email?: string; password?: string }) => {
     header();
-    const t = await getBearerToken();
+    const t = await getBearerToken({ email: opts.email, password: opts.password });
     const me = await usersMe(t.access_token);
     if (!me.ok) {
       err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
@@ -89,6 +98,87 @@ program
     }
     ok(`Temp level: ${temp.data.currentLevel ?? '(unknown)'}`);
     ok(`Temp state: ${(temp.data.currentState?.type ?? '(unknown)')}`);
+  });
+
+program
+  .command('interactive')
+  .alias('menu')
+  .description('Interactive menu (prompts)')
+  .action(async () => {
+    header();
+    const ans = await inquirer.prompt<{ action: string }>([
+      {
+        type: 'list',
+        name: 'action',
+        message: 'What do you want to do?',
+        choices: [
+          { name: 'Status (users/me)', value: 'status' },
+          { name: 'Temperature (read-only)', value: 'temp' },
+          { name: 'Login (cache token)', value: 'login' },
+          { name: 'Logout (clear cached token)', value: 'logout' },
+          { name: 'Exit', value: 'exit' }
+        ]
+      }
+    ]);
+
+    if (ans.action === 'exit') return;
+
+    if (ans.action === 'logout') {
+      await clearToken();
+      ok('Token cache cleared.');
+      return;
+    }
+
+    if (ans.action === 'login') {
+      const creds = await inquirer.prompt<{ email: string; password: string }>([
+        { type: 'input', name: 'email', message: 'Email', default: process.env.EIGHT_SLEEP_EMAIL || process.env.EIGHTCTL_EMAIL || '' },
+        { type: 'password', name: 'password', message: 'Password', mask: '*' }
+      ]);
+      await getBearerToken({ email: creds.email, password: creds.password });
+      ok('Login OK. Token cached.');
+      return;
+    }
+
+    // status/temp both can run with env/config; no prompts required.
+    if (ans.action === 'status') {
+      const t = await getBearerToken();
+      const me = await usersMe(t.access_token);
+      if (!me.ok) {
+        err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+        process.exitCode = 1;
+        return;
+      }
+      const uid = me.data.user?.userId ?? t.userId;
+      const dev = me.data.user?.currentDevice?.id;
+      ok(`UserID: ${uid ?? '(unknown)'}`);
+      ok(`Current device id: ${dev ?? '(none)'}`);
+      return;
+    }
+
+    if (ans.action === 'temp') {
+      const t = await getBearerToken();
+      const me = await usersMe(t.access_token);
+      if (!me.ok) {
+        err(`users/me failed: HTTP ${me.error.status} ${me.error.bodySnippet}`);
+        process.exitCode = 1;
+        return;
+      }
+      const uid = me.data.user?.userId ?? t.userId;
+      if (!uid) {
+        err('Could not resolve userId.');
+        process.exitCode = 1;
+        return;
+      }
+      const temp = await temperature(t.access_token, uid);
+      if (!temp.ok) {
+        err(`temperature failed: HTTP ${temp.error.status} ${temp.error.bodySnippet}`);
+        process.exitCode = 1;
+        return;
+      }
+      ok(`Temp level: ${temp.data.currentLevel ?? '(unknown)'}`);
+      ok(`Temp state: ${(temp.data.currentState?.type ?? '(unknown)')}`);
+      return;
+    }
   });
 
 program
