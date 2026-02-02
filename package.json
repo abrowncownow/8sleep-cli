@@ -9,15 +9,22 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "interactive": "tsx src/cli.ts interactive",
+    "menu": "tsx src/cli.ts interactive"
   },
   "dependencies": {
     "chalk": "^5.4.1",
     "commander": "^12.1.0",
     "dotenv": "^16.6.1",
-    "inquirer": "^9.3.7"
+    "figlet": "^1.10.0",
+    "gradient-string": "^2.0.2",
+    "inquirer": "^9.3.7",
+    "ora": "^8.2.0"
   },
   "devDependencies": {
+    "@types/figlet": "^1.7.0",
+    "@types/gradient-string": "^1.1.6",
     "@types/inquirer": "^9.0.7",
     "@types/node": "^22.13.4",
     "tsx": "^4.19.2",
