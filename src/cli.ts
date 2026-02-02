@@ -98,16 +98,25 @@ program
     await runPresence();
   });
 
+function isoDate(d: Date) {
+  return d.toISOString().slice(0, 10);
+}
+
+function defaultSleepDate() {
+  // prefer yesterday as "last night" default
+  return isoDate(new Date(Date.now() - 86400_000));
+}
+
 program
   .command('sleep-day')
-  .description('Fetch sleep summary for a date (YYYY-MM-DD)')
-  .argument('<date>', 'Date in YYYY-MM-DD')
+  .description('Fetch sleep summary for a date (YYYY-MM-DD). Defaults to yesterday (last night).')
+  .argument('[date]', 'Date in YYYY-MM-DD (default: yesterday)')
   .option('--email <email>', 'Eight Sleep account email (overrides env/config)')
   .option('--password <password>', 'Eight Sleep account password (overrides env/config)')
-  .action(async (date: string, opts: { email?: string; password?: string }) => {
+  .action(async (date: string | undefined, opts: { email?: string; password?: string }) => {
     header();
     await getBearerToken({ email: opts.email, password: opts.password });
-    await runSleepDay(date);
+    await runSleepDay(date ?? defaultSleepDate());
   });
 
 program
@@ -431,9 +440,58 @@ program
       }
 
       if (ans.action === 'sleepday') {
-        const q = await inquirer.prompt<{ date: string }>([
-          { type: 'input', name: 'date', message: 'Date (YYYY-MM-DD)', default: new Date().toISOString().slice(0, 10) }
+        // Fetch last 7 days list so you can scroll-select, but still allow manual entry.
+        const t = await getBearerToken();
+        const me = await usersMe(t.access_token);
+        const uid = me.ok ? (me.data.user?.userId ?? t.userId) : t.userId;
+
+        let choices: { name: string; value: string }[] = [];
+        if (uid) {
+          const to = isoDate(new Date());
+          const from = isoDate(new Date(Date.now() - 6 * 86400_000));
+          const tr = await trendsApi(t.access_token, uid, { from, to });
+          if (tr.ok) {
+            const days = tr.data.days ?? [];
+            // Prefer returned days; fall back to computed date list.
+            choices = (days as any[])
+              .map((d) => ({ name: String(d?.day ?? ''), value: String(d?.day ?? '') }))
+              .filter((x) => x.value && x.value.length === 10);
+          }
+        }
+        if (!choices.length) {
+          choices = Array.from({ length: 7 }, (_, i) => {
+            const dt = new Date(Date.now() - i * 86400_000);
+            const s = isoDate(dt);
+            return { name: s, value: s };
+          });
+        }
+
+        const q = await inquirer.prompt<{ mode: 'pick' | 'type'; date: string }>([
+          {
+            type: 'list',
+            name: 'mode',
+            message: 'How do you want to choose the date?',
+            choices: [
+              { name: 'Pick from recent days', value: 'pick' },
+              { name: 'Type a date', value: 'type' }
+            ]
+          },
+          {
+            type: 'list',
+            name: 'date',
+            message: 'Pick a day',
+            choices,
+            when: (a) => a.mode === 'pick'
+          },
+          {
+            type: 'input',
+            name: 'date',
+            message: 'Date (YYYY-MM-DD)',
+            default: defaultSleepDate(),
+            when: (a) => a.mode === 'type'
+          }
         ]);
+
         await runSleepDay(q.date);
         continue;
       }
