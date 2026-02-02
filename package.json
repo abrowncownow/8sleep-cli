@@ -1,0 +1,25 @@
+{
+  "name": "8sleep",
+  "version": "0.1.0",
+  "description": "Pretty CLI for Eight Sleep (unofficial)",
+  "type": "module",
+  "bin": {
+    "8sleep": "dist/cli.js"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "chalk": "^5.4.1",
+    "commander": "^12.1.0",
+    "inquirer": "^9.3.7"
+  },
+  "devDependencies": {
+    "@types/inquirer": "^9.0.7",
+    "@types/node": "^22.13.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5"
+  }
+}
